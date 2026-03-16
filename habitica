@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+"""
+Habitica Command Line Interface
+
+Usage:
+    python habitica user                    # Show user profile
+    python habitica list [type]             # List tasks (todos/dailies/habits/rewards)
+    python habitica add <type> <text>       # Create a task
+    python habitica complete <task>         # Complete a task
+    python habitica delete <id>             # Delete a task
+"""
+
+import sys
+import io
+from pathlib import Path
+
+# Fix Windows console encoding
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
+
+# Add skill directory to path for imports
+skill_dir = Path(__file__).parent
+sys.path.insert(0, str(skill_dir))
+
+from api import (
+    get_user, get_tasks, create_task, score_task, delete_task,
+    find_task_by_title, format_user_profile, format_tasks, format_score_result,
+    # Checklist functions
+    get_task_checklist, add_checklist_item, update_checklist_item,
+    delete_checklist_item, score_checklist_item, format_checklist,
+    # Tag functions
+    get_tags, create_tag, format_tags,
+    # Inventory functions
+    get_inventory, buy_reward, equip_item, format_inventory,
+    # Pet functions
+    get_pets, feed_pet, hatch_pet, format_pets,
+    # Mount functions
+    get_mounts, format_mounts,
+    # Spell functions
+    cast_spell,
+    # Notification functions
+    get_notifications, read_notification, format_notifications,
+    # Shop functions
+    get_shop, buy_item, format_shop,
+    # Stats functions
+    get_stats, format_stats,
+    HabiticaAPIError
+)
+
+
+def cmd_user():
+    """Show user profile."""
+    profile = get_user()
+    print(format_user_profile(profile))
+
+
+def cmd_list(task_type=None):
+    """List tasks."""
+    tasks = get_tasks(task_type)
+    print(format_tasks(tasks, task_type))
+
+
+def cmd_add(type_, text, **kwargs):
+    """Create a new task."""
+    task = create_task(
+        type_=type_,
+        text=text,
+        notes=kwargs.get('notes'),
+        priority=kwargs.get('priority', 1),
+        difficulty=kwargs.get('difficulty', 1),
+    )
+    type_names = {"habit": "Habit", "daily": "Daily", "todo": "To-Do", "reward": "Reward"}
+    print(f"✅ Created {type_names.get(type_, type_)}: {task.text}")
+    print(f"   ID: {task.id}")
+
+
+def cmd_complete(task_input, task_type=None):
+    """Complete a task by title or ID."""
+    import re
+
+    def looks_like_task_id(s):
+        return bool(re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', s.lower()))
+
+    if looks_like_task_id(task_input):
+        result = score_task(task_input, "up")
+        print(format_score_result(result))
+    else:
+        task = find_task_by_title(task_input, task_type)
+        if task:
+            result = score_task(task.id, "up")
+            print(format_score_result(result))
+            print(f"(Task: {task.text})")
+        else:
+            print(f"❌ No matching task found: {task_input}")
+            sys.exit(1)
+
+
+def cmd_delete(task_id):
+    """Delete a task by ID."""
+    delete_task(task_id)
+    print(f"🗑️ Task deleted: {task_id}")
+
+
+# ============================================================================
+# Checklist Commands
+# ============================================================================
+
+def cmd_checklist(task_id):
+    """Show checklist items for a task."""
+    checklist = get_task_checklist(task_id)
+    print(format_checklist(checklist))
+
+
+def cmd_checklist_add(task_id, text):
+    """Add a checklist item to a task."""
+    item = add_checklist_item(task_id, text)
+    print(f"✅ Added checklist item: {item.get('text', '')}")
+    print(f"   ID: {item.get('id', '')}")
+
+
+def cmd_checklist_update(task_id, item_id, **kwargs):
+    """Update a checklist item."""
+    item = update_checklist_item(task_id, item_id, **kwargs)
+    print(f"✅ Updated checklist item: {item.get('text', '')}")
+
+
+def cmd_checklist_delete(task_id, item_id):
+    """Delete a checklist item."""
+    delete_checklist_item(task_id, item_id)
+    print(f"🗑️ Deleted checklist item: {item_id}")
+
+
+def cmd_checklist_complete(task_id, item_id):
+    """Score/toggle a checklist item."""
+    item = score_checklist_item(task_id, item_id)
+    status = "✅ completed" if item.get("completed") else "⬜ uncompleted"
+    print(f"Checklist item {status}: {item.get('text', '')}")
+
+
+# ============================================================================
+# Tag Commands
+# ============================================================================
+
+def cmd_tags():
+    """List all tags."""
+    tags = get_tags()
+    print(format_tags(tags))
+
+
+def cmd_tag_create(name):
+    """Create a new tag."""
+    tag = create_tag(name)
+    print(f"✅ Created tag: {tag.get('name', '')}")
+    print(f"   ID: {tag.get('id', '')}")
+
+
+# ============================================================================
+# Inventory Commands
+# ============================================================================
+
+def cmd_inventory():
+    """Show user inventory."""
+    inventory = get_inventory()
+    print(format_inventory(inventory))
+
+
+def cmd_equip(type_, key):
+    """Equip an item."""
+    result = equip_item(type_, key)
+    print(f"✅ Equipped {type_}: {key}")
+
+
+def cmd_buy_reward(key):
+    """Buy a custom reward."""
+    result = buy_reward(key)
+    print(f"✅ Bought reward: {key}")
+    print(f"   GP remaining: {result.get('gp', 0):.2f}")
+
+
+# ============================================================================
+# Pet Commands
+# ============================================================================
+
+def cmd_pets():
+    """Show all pets."""
+    pets = get_pets()
+    print(format_pets(pets))
+
+
+def cmd_pet_feed(pet, food):
+    """Feed a pet."""
+    result = feed_pet(pet, food)
+    print(f"✅ Fed {pet} with {food}")
+    if result.get("message"):
+        print(f"   {result.get('message')}")
+
+
+def cmd_pet_hatch(egg, potion):
+    """Hatch a pet."""
+    result = hatch_pet(egg, potion)
+    print(f"✅ Hatched {egg}-{potion}!")
+
+
+# ============================================================================
+# Mount Commands
+# ============================================================================
+
+def cmd_mounts():
+    """Show all mounts."""
+    mounts = get_mounts()
+    print(format_mounts(mounts))
+
+
+# ============================================================================
+# Spell Commands
+# ============================================================================
+
+def cmd_cast(spell_id, target_id=None):
+    """Cast a spell."""
+    result = cast_spell(spell_id, target_id)
+    target_msg = f" on {target_id}" if target_id else ""
+    print(f"✅ Cast spell: {spell_id}{target_msg}")
+    if result.get("message"):
+        print(f"   {result.get('message')}")
+
+
+# ============================================================================
+# Notification Commands
+# ============================================================================
+
+def cmd_notifications():
+    """Show notifications."""
+    notifications = get_notifications()
+    print(format_notifications(notifications))
+
+
+def cmd_notification_read(notification_id):
+    """Mark notification as read."""
+    read_notification(notification_id)
+    print(f"✅ Marked notification as read: {notification_id}")
+
+
+# ============================================================================
+# Shop Commands
+# ============================================================================
+
+def cmd_shop(shop_type="market"):
+    """Show shop inventory."""
+    shop = get_shop(shop_type)
+    print(format_shop(shop, shop_type))
+
+
+def cmd_buy(item_key, quantity=1):
+    """Buy an item from shop."""
+    result = buy_item(item_key, quantity)
+    print(f"✅ Bought {item_key} x{quantity}")
+    print(f"   GP remaining: {result.get('gp', 0):.2f}")
+
+
+# ============================================================================
+# Stats Commands
+# ============================================================================
+
+def cmd_stats():
+    """Show user stats."""
+    stats = get_stats()
+    print(format_stats(stats))
+
+
+def show_help():
+    """Show help message."""
+    print("""
+🎮 Habitica CLI - Commands
+══════════════════════════════════════════════════
+
+Usage: python habitica <command> [arguments]
+
+Core Commands:
+  user                        Show user profile and stats
+  stats                       Show detailed statistics
+  list [type]                 List tasks (type: todos/dailies/habits/rewards)
+  add <type> <text>           Create a task (type: todo/daily/habit/reward)
+  complete <task> [type]      Complete a task (by title or ID)
+  delete <id>                 Delete a task (by ID)
+
+Checklist Commands:
+  checklist <taskId>          Show task checklist items
+  checklist-add <id> <text>   Add checklist item
+  checklist-update <id> <itemId> [--text TEXT] [--completed BOOL]
+  checklist-delete <id> <itemId>   Delete checklist item
+  checklist-complete <id> <itemId>  Toggle checklist item
+
+Tag Commands:
+  tags                        List all tags
+  tag-create <name>           Create a new tag
+
+Inventory Commands:
+  inventory                   Show inventory
+  equip <type> <key>          Equip item (mount/pet/costume/equipped)
+  buy-reward <key>            Buy a custom reward
+
+Pet Commands:
+  pets                        Show all pets
+  pet-feed <pet> <food>       Feed a pet
+  pet-hatch <egg> <potion>    Hatch a pet
+
+Mount Commands:
+  mounts                      Show all mounts
+
+Spell Commands:
+  cast <spellId> [targetId]   Cast a spell
+
+Notification Commands:
+  notifications               Show notifications
+  notification-read <id>      Mark notification as read
+
+Shop Commands:
+  shop [type]                 Show shop (market/questShop/timeTravelersShop/seasonalShop)
+  buy <itemKey> [quantity]    Buy item from shop
+
+Examples:
+
+  python habitica user
+  python habitica list todos
+  python habitica add todo "Buy groceries"
+  python habitica add daily "Exercise" --priority 1.5
+  python habitica complete "Buy groceries"
+  python habitica checklist 7e10a547-4645-45cc-8f82-12e3e90d7411
+  python habitica checklist-add 7e10a547-4645-45cc-8f82-12e3e90d7411 "Step 1"
+  python habitica tags
+  python habitica pets
+  python habitica shop questShop
+  python habitica buy potion_red 5
+
+Priority levels: 0.1 (low), 1 (medium), 1.5 (high), 2 (very high)
+""")
+
+
+def parse_args(args):
+    """Simple argument parser."""
+    if not args or args[0] in ['-h', '--help', 'help']:
+        return None
+
+    command = args[0]
+    remaining = args[1:]
+
+    # Core commands
+    if command == 'user':
+        return {'cmd': 'user', 'args': {}}
+
+    elif command == 'stats':
+        return {'cmd': 'stats', 'args': {}}
+
+    elif command == 'list':
+        task_type = remaining[0] if remaining else None
+        return {'cmd': 'list', 'args': {'task_type': task_type}}
+
+    elif command == 'add':
+        if len(remaining) < 2:
+            print("Error: 'add' requires <type> and <text>")
+            sys.exit(1)
+        type_ = remaining[0]
+        text = remaining[1]
+        kwargs = {}
+        i = 2
+        while i < len(remaining):
+            if remaining[i] == '--priority' and i + 1 < len(remaining):
+                kwargs['priority'] = float(remaining[i + 1])
+                i += 2
+            elif remaining[i] == '--difficulty' and i + 1 < len(remaining):
+                kwargs['difficulty'] = float(remaining[i + 1])
+                i += 2
+            elif remaining[i] == '--notes' and i + 1 < len(remaining):
+                kwargs['notes'] = remaining[i + 1]
+                i += 2
+            else:
+                i += 1
+        return {'cmd': 'add', 'args': {'type_': type_, 'text': text, **kwargs}}
+
+    elif command == 'complete':
+        if not remaining:
+            print("Error: 'complete' requires <task>")
+            sys.exit(1)
+        task_input = remaining[0]
+        task_type = remaining[1] if len(remaining) > 1 else None
+        return {'cmd': 'complete', 'args': {'task_input': task_input, 'task_type': task_type}}
+
+    elif command == 'delete':
+        if not remaining:
+            print("Error: 'delete' requires <id>")
+            sys.exit(1)
+        task_id = remaining[0]
+        return {'cmd': 'delete', 'args': {'task_id': task_id}}
+
+    # Checklist commands
+    elif command == 'checklist':
+        if not remaining:
+            print("Error: 'checklist' requires <taskId>")
+            sys.exit(1)
+        return {'cmd': 'checklist', 'args': {'task_id': remaining[0]}}
+
+    elif command == 'checklist-add':
+        if len(remaining) < 2:
+            print("Error: 'checklist-add' requires <taskId> and <text>")
+            sys.exit(1)
+        return {'cmd': 'checklist_add', 'args': {'task_id': remaining[0], 'text': remaining[1]}}
+
+    elif command == 'checklist-update':
+        if len(remaining) < 2:
+            print("Error: 'checklist-update' requires <taskId> and <itemId>")
+            sys.exit(1)
+        task_id = remaining[0]
+        item_id = remaining[1]
+        kwargs = {}
+        i = 2
+        while i < len(remaining):
+            if remaining[i] == '--text' and i + 1 < len(remaining):
+                kwargs['text'] = remaining[i + 1]
+                i += 2
+            elif remaining[i] == '--completed' and i + 1 < len(remaining):
+                kwargs['completed'] = remaining[i + 1].lower() in ('true', '1', 'yes')
+                i += 2
+            else:
+                i += 1
+        return {'cmd': 'checklist_update', 'args': {'task_id': task_id, 'item_id': item_id, **kwargs}}
+
+    elif command == 'checklist-delete':
+        if len(remaining) < 2:
+            print("Error: 'checklist-delete' requires <taskId> and <itemId>")
+            sys.exit(1)
+        return {'cmd': 'checklist_delete', 'args': {'task_id': remaining[0], 'item_id': remaining[1]}}
+
+    elif command == 'checklist-complete':
+        if len(remaining) < 2:
+            print("Error: 'checklist-complete' requires <taskId> and <itemId>")
+            sys.exit(1)
+        return {'cmd': 'checklist_complete', 'args': {'task_id': remaining[0], 'item_id': remaining[1]}}
+
+    # Tag commands
+    elif command == 'tags':
+        return {'cmd': 'tags', 'args': {}}
+
+    elif command == 'tag-create':
+        if not remaining:
+            print("Error: 'tag-create' requires <name>")
+            sys.exit(1)
+        return {'cmd': 'tag_create', 'args': {'name': remaining[0]}}
+
+    # Inventory commands
+    elif command == 'inventory':
+        return {'cmd': 'inventory', 'args': {}}
+
+    elif command == 'equip':
+        if len(remaining) < 2:
+            print("Error: 'equip' requires <type> and <key>")
+            sys.exit(1)
+        return {'cmd': 'equip', 'args': {'type_': remaining[0], 'key': remaining[1]}}
+
+    elif command == 'buy-reward':
+        if not remaining:
+            print("Error: 'buy-reward' requires <key>")
+            sys.exit(1)
+        return {'cmd': 'buy_reward', 'args': {'key': remaining[0]}}
+
+    # Pet commands
+    elif command == 'pets':
+        return {'cmd': 'pets', 'args': {}}
+
+    elif command == 'pet-feed':
+        if len(remaining) < 2:
+            print("Error: 'pet-feed' requires <pet> and <food>")
+            sys.exit(1)
+        return {'cmd': 'pet_feed', 'args': {'pet': remaining[0], 'food': remaining[1]}}
+
+    elif command == 'pet-hatch':
+        if len(remaining) < 2:
+            print("Error: 'pet-hatch' requires <egg> and <potion>")
+            sys.exit(1)
+        return {'cmd': 'pet_hatch', 'args': {'egg': remaining[0], 'potion': remaining[1]}}
+
+    # Mount commands
+    elif command == 'mounts':
+        return {'cmd': 'mounts', 'args': {}}
+
+    # Spell commands
+    elif command == 'cast':
+        if not remaining:
+            print("Error: 'cast' requires <spellId>")
+            sys.exit(1)
+        spell_id = remaining[0]
+        target_id = remaining[1] if len(remaining) > 1 else None
+        return {'cmd': 'cast', 'args': {'spell_id': spell_id, 'target_id': target_id}}
+
+    # Notification commands
+    elif command == 'notifications':
+        return {'cmd': 'notifications', 'args': {}}
+
+    elif command == 'notification-read':
+        if not remaining:
+            print("Error: 'notification-read' requires <id>")
+            sys.exit(1)
+        return {'cmd': 'notification_read', 'args': {'notification_id': remaining[0]}}
+
+    # Shop commands
+    elif command == 'shop':
+        shop_type = remaining[0] if remaining else 'market'
+        return {'cmd': 'shop', 'args': {'shop_type': shop_type}}
+
+    elif command == 'buy':
+        if not remaining:
+            print("Error: 'buy' requires <itemKey>")
+            sys.exit(1)
+        item_key = remaining[0]
+        quantity = int(remaining[1]) if len(remaining) > 1 else 1
+        return {'cmd': 'buy', 'args': {'item_key': item_key, 'quantity': quantity}}
+
+    else:
+        print(f"Unknown command: {command}")
+        return None
+
+
+def main():
+    """Main entry point."""
+    parsed = parse_args(sys.argv[1:])
+
+    if not parsed:
+        show_help()
+        return
+
+    command = parsed['cmd']
+    args = parsed['args']
+
+    # Command handler mapping
+    handlers = {
+        # Core commands
+        'user': cmd_user,
+        'stats': cmd_stats,
+        'list': cmd_list,
+        'add': cmd_add,
+        'complete': cmd_complete,
+        'delete': cmd_delete,
+        # Checklist commands
+        'checklist': cmd_checklist,
+        'checklist_add': cmd_checklist_add,
+        'checklist_update': cmd_checklist_update,
+        'checklist_delete': cmd_checklist_delete,
+        'checklist_complete': cmd_checklist_complete,
+        # Tag commands
+        'tags': cmd_tags,
+        'tag_create': cmd_tag_create,
+        # Inventory commands
+        'inventory': cmd_inventory,
+        'equip': cmd_equip,
+        'buy_reward': cmd_buy_reward,
+        # Pet commands
+        'pets': cmd_pets,
+        'pet_feed': cmd_pet_feed,
+        'pet_hatch': cmd_pet_hatch,
+        # Mount commands
+        'mounts': cmd_mounts,
+        # Spell commands
+        'cast': cmd_cast,
+        # Notification commands
+        'notifications': cmd_notifications,
+        'notification_read': cmd_notification_read,
+        # Shop commands
+        'shop': cmd_shop,
+        'buy': cmd_buy,
+    }
+
+    try:
+        if command in handlers:
+            handlers[command](**args)
+        else:
+            print(f"Unknown command: {command}")
+            show_help()
+            sys.exit(1)
+    except HabiticaAPIError as e:
+        print(f"Error: {e.message}", file=sys.stderr)
+        sys.exit(1)
+    except Exception as e:
+        print(f"Unexpected error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
